@@ -1,0 +1,94 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Parameters:
+  BedrockModelId: { Type: String, Description: Vision-capable model or inference profile ID enabled in your region }
+  WebOrigin: { Type: String, Default: 'http://localhost:5173' }
+Resources:
+  Users:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+  WebClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties: { UserPoolId: !Ref Users, GenerateSecret: false }
+  AdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: { GroupName: ADMIN, UserPoolId: !Ref Users }
+  NgoGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: { GroupName: NGO, UserPoolId: !Ref Users }
+  VolunteerGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: { GroupName: VOLUNTEER, UserPoolId: !Ref Users }
+  SponsorGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: { GroupName: SPONSOR, UserPoolId: !Ref Users }
+  DonorGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: { GroupName: DONOR, UserPoolId: !Ref Users }
+  Table:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+        - { AttributeName: gsi1pk, AttributeType: S }
+        - { AttributeName: gsi1sk, AttributeType: S }
+      KeySchema: [{ AttributeName: pk, KeyType: HASH }]
+      GlobalSecondaryIndexes:
+        - IndexName: gsi1
+          KeySchema: [{ AttributeName: gsi1pk, KeyType: HASH }, { AttributeName: gsi1sk, KeyType: RANGE }]
+          Projection: { ProjectionType: ALL }
+  Images:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      CorsConfiguration:
+        CorsRules: [{ AllowedOrigins: [!Ref WebOrigin], AllowedMethods: [POST], AllowedHeaders: ['*'] }]
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration: { AllowOrigins: [!Ref WebOrigin], AllowMethods: [GET, POST], AllowHeaders: [authorization, content-type] }
+      Auth:
+        DefaultAuthorizer: Cognito
+        Authorizers:
+          Cognito:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${Users}
+              audience: [!Ref WebClient]
+  Backend:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties: { Target: es2022, EntryPoints: [src/handler.ts] }
+    Properties:
+      CodeUri: ../backend
+      Handler: handler.handler
+      Runtime: nodejs22.x
+      Timeout: 28
+      MemorySize: 512
+      Environment:
+        Variables: { TABLE: !Ref Table, BUCKET: !Ref Images, MODEL_ID: !Ref BedrockModelId }
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+        - S3CrudPolicy: { BucketName: !Ref Images }
+        - Statement:
+            - Effect: Allow
+              Action: bedrock:InvokeModel
+              Resource:
+                - arn:aws:bedrock:*::foundation-model/*
+                - !Sub arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*
+      Events:
+        Presign: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/uploads/presigned-url' } }
+        Ai: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/ai/recognize-clothing' } }
+        Create: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/donations' } }
+        List: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/donations' } }
+        Approve: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/donations/{id}/approve' } }
+        Claim: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/donations/{id}/claim' } }
+        Pending: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/admin/pending-donations' } }
+Outputs:
+  ApiUrl: { Value: !GetAtt Api.ApiEndpoint }
+  UserPoolId: { Value: !Ref Users }
+  ClientId: { Value: !Ref WebClient }

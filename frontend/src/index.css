@@ -1,0 +1,6 @@
+@import "tailwindcss";
+@theme { --color-navy: #14213d; --color-warm: #e86f00; --color-cream: #fdf6ec; --font-sans: Poppins, sans-serif; }
+body { @apply bg-cream text-navy font-sans; }
+input, select, textarea { @apply w-full rounded-lg border border-navy/20 bg-white p-2.5; }
+.btn { @apply rounded-lg bg-warm px-4 py-2 font-semibold text-white disabled:opacity-50 cursor-pointer; }
+.box { @apply rounded-2xl bg-white p-5 shadow; }
