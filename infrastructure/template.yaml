@@ -1,9 +1,15 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
+Description: WarmHug — community winter clothing donations (Cognito, HTTP API, Lambda, DynamoDB, S3, Bedrock)
+
 Parameters:
   BedrockModelId: { Type: String, Description: Vision-capable model or inference profile ID enabled in your region }
-  WebOrigin: { Type: String, Default: 'http://localhost:5173' }
+  WebOrigin: { Type: String, Default: 'http://localhost:5173', Description: Exact origin of the web app (no trailing slash) }
+  SameCityOnly: { Type: String, Default: 'true', AllowedValues: ['true', 'false'], Description: Only auto-allocate within the same city }
+  SpotCheckRate: { Type: String, Default: '0.1', Description: Share of trusted-donor donations still sent to manual review }
+
 Resources:
+  # ---------------- Authentication (unchanged pool and client) ----------------
   Users:
     Type: AWS::Cognito::UserPool
     Properties:
@@ -27,6 +33,12 @@ Resources:
   DonorGroup:
     Type: AWS::Cognito::UserPoolGroup
     Properties: { GroupName: DONOR, UserPoolId: !Ref Users }
+  IndividualGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: { GroupName: INDIVIDUAL, UserPoolId: !Ref Users }
+
+  # ---------------- Data ----------------
+  # Same table as before. gsi2 is the only new index (CloudFormation adds one GSI per update).
   Table:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -35,21 +47,35 @@ Resources:
         - { AttributeName: pk, AttributeType: S }
         - { AttributeName: gsi1pk, AttributeType: S }
         - { AttributeName: gsi1sk, AttributeType: S }
+        - { AttributeName: gsi2pk, AttributeType: S }
+        - { AttributeName: gsi2sk, AttributeType: S }
       KeySchema: [{ AttributeName: pk, KeyType: HASH }]
       GlobalSecondaryIndexes:
         - IndexName: gsi1
           KeySchema: [{ AttributeName: gsi1pk, KeyType: HASH }, { AttributeName: gsi1sk, KeyType: RANGE }]
           Projection: { ProjectionType: ALL }
+        - IndexName: gsi2
+          KeySchema: [{ AttributeName: gsi2pk, KeyType: HASH }, { AttributeName: gsi2sk, KeyType: RANGE }]
+          Projection: { ProjectionType: ALL }
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
   Images:
     Type: AWS::S3::Bucket
     Properties:
       PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
       CorsConfiguration:
         CorsRules: [{ AllowedOrigins: [!Ref WebOrigin], AllowedMethods: [POST], AllowedHeaders: ['*'] }]
+      LifecycleConfiguration:
+        Rules:
+          - { Id: abort-incomplete-uploads, Status: Enabled, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 } }
+
+  # ---------------- API ----------------
   Api:
     Type: AWS::Serverless::HttpApi
     Properties:
-      CorsConfiguration: { AllowOrigins: [!Ref WebOrigin], AllowMethods: [GET, POST], AllowHeaders: [authorization, content-type] }
+      CorsConfiguration: { AllowOrigins: [!Ref WebOrigin], AllowMethods: [GET, POST, PUT], AllowHeaders: [authorization, content-type] }
       Auth:
         DefaultAuthorizer: Cognito
         Authorizers:
@@ -70,25 +96,81 @@ Resources:
       Timeout: 28
       MemorySize: 512
       Environment:
-        Variables: { TABLE: !Ref Table, BUCKET: !Ref Images, MODEL_ID: !Ref BedrockModelId }
+        Variables:
+          TABLE: !Ref Table
+          BUCKET: !Ref Images
+          MODEL_ID: !Ref BedrockModelId
+          USER_POOL_ID: !Ref Users
+          MATCH_SAME_CITY_ONLY: !Ref SameCityOnly
+          TRUST_SPOT_CHECK_RATE: !Ref SpotCheckRate
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
-        - S3CrudPolicy: { BucketName: !Ref Images }
         - Statement:
+            - Effect: Allow
+              Action: [s3:GetObject, s3:PutObject]
+              Resource: !Sub '${Images.Arn}/*'
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !GetAtt Images.Arn
             - Effect: Allow
               Action: bedrock:InvokeModel
               Resource:
                 - arn:aws:bedrock:*::foundation-model/*
                 - !Sub arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*
+            - Effect: Allow
+              Action: cognito-idp:AdminAddUserToGroup
+              Resource: !GetAtt Users.Arn
       Events:
+        List: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/donations', Auth: { Authorizer: NONE } } }
+        GetImpact: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/impact', Auth: { Authorizer: NONE } } }
+        GetMe: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/me' } }
+        PutMe: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: PUT, Path: '/me' } }
+        GetVerification: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/verification' } }
+        PostVerification: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/verification' } }
         Presign: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/uploads/presigned-url' } }
         Ai: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/ai/recognize-clothing' } }
         Create: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/donations' } }
-        List: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/donations' } }
-        Approve: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/donations/{id}/approve' } }
-        Claim: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/donations/{id}/claim' } }
+        GetDonationsMine: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/donations/mine' } }
+        PostDonationsIdCancel: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/donations/{id}/cancel' } }
+        PostRequests: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/requests' } }
+        GetRequestsMine: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/requests/mine' } }
+        PostRequestsIdRespond: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/requests/{id}/respond' } }
+        PostRequestsIdCancel: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/requests/{id}/cancel' } }
+        GetAllocationsMine: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/allocations/mine' } }
+        PostAllocationsIdStatus: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/allocations/{id}/status' } }
+        PostAllocationsIdConfirm: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/allocations/{id}/confirm' } }
+        PostAllocationsIdProblem: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/allocations/{id}/problem' } }
+        PostAllocationsIdCancel: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/allocations/{id}/cancel' } }
+        PostAllocationsIdRating: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/allocations/{id}/rating' } }
+        PostAllocationsIdThankYou: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/allocations/{id}/thank-you' } }
+        GetJobs: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/jobs' } }
+        PostJobsIdAccept: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/jobs/{id}/accept' } }
+        PostJobsIdRelease: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/jobs/{id}/release' } }
+        GetRatingsMine: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/ratings/mine' } }
+        GetNotesMine: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/notes/mine' } }
+        PostReports: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/reports' } }
+        GetNotifications: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/notifications' } }
+        PostNotificationsRead: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/notifications/read' } }
         Pending: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/admin/pending-donations' } }
+        Approve: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/donations/{id}/approve' } }
+        GetAdminOverview: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/admin/overview' } }
+        GetAdminVerifications: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/admin/verifications' } }
+        PostAdminVerificationsIdDecision: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/admin/verifications/{id}/decision' } }
+        GetAdminRequests: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/admin/requests' } }
+        PostAdminRequestsIdDecision: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/admin/requests/{id}/decision' } }
+        GetAdminReports: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/admin/reports' } }
+        PostAdminReportsResolve: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/admin/reports/resolve' } }
+        GetAdminIssues: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/admin/issues' } }
+        PostAdminAllocationsIdResolve: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/admin/allocations/{id}/resolve' } }
+        PostAdminAllocationsIdCancel: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/admin/allocations/{id}/cancel' } }
+        PostAdminAllocations: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/admin/allocations' } }
+        GetAdminAllocationBoard: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/admin/allocation-board' } }
+        GetAdminAllocationHistory: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/admin/allocation-history' } }
+        GetAdminUsers: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: '/admin/users' } }
+        PostAdminUsersIdModerate: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: '/admin/users/{id}/moderate' } }
+
 Outputs:
   ApiUrl: { Value: !GetAtt Api.ApiEndpoint }
   UserPoolId: { Value: !Ref Users }
   ClientId: { Value: !Ref WebClient }
+  TableName: { Value: !Ref Table }

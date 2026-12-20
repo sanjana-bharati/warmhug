@@ -1,6 +1,183 @@
 @import "tailwindcss";
-@theme { --color-navy: #14213d; --color-warm: #e86f00; --color-cream: #fdf6ec; --font-sans: Poppins, sans-serif; }
-body { @apply bg-cream text-navy font-sans; }
-input, select, textarea { @apply w-full rounded-lg border border-navy/20 bg-white p-2.5; }
-.btn { @apply rounded-lg bg-warm px-4 py-2 font-semibold text-white disabled:opacity-50 cursor-pointer; }
-.box { @apply rounded-2xl bg-white p-5 shadow; }
+
+/* ============================================================================
+   WarmHug design tokens — Liquid Glass (60) · Winter Wonderland (25) · Christmas (15)
+   ============================================================================ */
+@theme {
+  --color-ice: #dceeff;
+  --color-snow: #f8fbff;
+  --color-evergreen: #174b3a;
+  --color-evergreen-deep: #0f3328;
+  --color-pine: #477a65;
+  --color-cranberry: #a94352;
+  --color-gold: #e8c98b;
+  --color-gold-deep: #b8913f;
+  --color-lavender: #c9d3f5;
+  --color-ink: #16302a;
+  --color-mist: #5d7069;
+
+  --font-display: "Playfair Display", "DM Serif Display", Georgia, serif;
+  --font-sans: "Inter", "Poppins", system-ui, -apple-system, sans-serif;
+
+  --radius-glass: 1.75rem;
+  --radius-control: 0.9rem;
+
+  --shadow-glass: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 12px 32px -12px rgba(23, 75, 58, 0.22), 0 2px 6px -2px rgba(23, 75, 58, 0.08);
+  --shadow-float: 0 1px 0 rgba(255, 255, 255, 0.8) inset, 0 24px 60px -20px rgba(23, 75, 58, 0.35), 0 6px 18px -8px rgba(23, 75, 58, 0.18);
+  --shadow-glow: 0 0 0 1px rgba(232, 201, 139, 0.5), 0 10px 30px -10px rgba(232, 201, 139, 0.65);
+
+  --blur-glass: 22px;
+  --blur-heavy: 36px;
+
+  --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-quick: 160ms;
+  --duration-base: 280ms;
+  --duration-slow: 600ms;
+}
+
+:root {
+  --space-section: clamp(3rem, 7vw, 6rem);
+  color-scheme: light;
+}
+
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+body {
+  @apply min-h-screen font-sans text-ink antialiased;
+  background:
+    radial-gradient(1200px 600px at 10% -10%, rgba(201, 211, 245, 0.9), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(220, 238, 255, 0.95), transparent 55%),
+    radial-gradient(800px 700px at 50% 110%, rgba(232, 201, 139, 0.18), transparent 60%),
+    linear-gradient(180deg, #eef4ff 0%, #f8fbff 45%, #eef6f2 100%);
+  background-attachment: fixed;
+}
+
+h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: -0.01em; }
+::selection { background: rgba(232, 201, 139, 0.55); color: var(--color-evergreen-deep); }
+
+:focus-visible { outline: 3px solid rgba(71, 122, 101, 0.55); outline-offset: 2px; border-radius: 0.6rem; }
+
+@layer components {
+  /* ---------------- Glass surfaces (use sparingly; not everything is glass) */
+  .glass {
+    background: linear-gradient(145deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.48));
+    border: 1px solid rgba(255, 255, 255, 0.75);
+    box-shadow: var(--shadow-glass);
+    backdrop-filter: blur(var(--blur-glass)) saturate(160%);
+    -webkit-backdrop-filter: blur(var(--blur-glass)) saturate(160%);
+    border-radius: var(--radius-glass);
+  }
+  .glass-strong {
+    background: linear-gradient(145deg, rgba(255, 255, 255, 0.86), rgba(248, 251, 255, 0.7));
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    box-shadow: var(--shadow-float);
+    backdrop-filter: blur(var(--blur-heavy)) saturate(180%);
+    -webkit-backdrop-filter: blur(var(--blur-heavy)) saturate(180%);
+    border-radius: var(--radius-glass);
+  }
+  .glass-dark {
+    background: linear-gradient(145deg, rgba(23, 75, 58, 0.82), rgba(15, 51, 40, 0.72));
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: var(--shadow-float);
+    backdrop-filter: blur(var(--blur-glass)) saturate(140%);
+    -webkit-backdrop-filter: blur(var(--blur-glass)) saturate(140%);
+    border-radius: var(--radius-glass);
+    color: var(--color-snow);
+  }
+  /* Plain, quiet panel for dense content (tables, lists) */
+  .panel { @apply rounded-3xl border border-white/80 bg-white/80 shadow-sm; }
+
+  /* ---------------- Buttons */
+  .btn, .btn-primary, .btn-gold, .btn-glass, .btn-danger {
+    @apply inline-flex min-h-11 cursor-pointer select-none items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold
+      transition-all disabled:cursor-not-allowed disabled:opacity-50;
+    transition-duration: var(--duration-quick);
+    transition-timing-function: var(--ease-soft);
+  }
+  .btn-primary {
+    @apply text-snow;
+    background: linear-gradient(180deg, #1e5d48, var(--color-evergreen));
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.25) inset, 0 10px 24px -10px rgba(23, 75, 58, 0.7);
+  }
+  .btn-primary:not(:disabled):hover { transform: translateY(-1px); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.25) inset, 0 14px 30px -10px rgba(23, 75, 58, 0.75); }
+  .btn-gold {
+    @apply text-evergreen-deep;
+    background: linear-gradient(180deg, #f3dcab, var(--color-gold));
+    box-shadow: var(--shadow-glow);
+  }
+  .btn-gold:not(:disabled):hover { transform: translateY(-1px); }
+  .btn-glass {
+    @apply text-evergreen;
+    background: rgba(255, 255, 255, 0.6);
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    box-shadow: var(--shadow-glass);
+    backdrop-filter: blur(14px);
+  }
+  .btn-glass:not(:disabled):hover { background: rgba(255, 255, 255, 0.85); }
+  .btn-danger { @apply border border-cranberry/30 bg-cranberry/10 text-cranberry hover:bg-cranberry/15; }
+  .btn-link { @apply cursor-pointer text-sm font-semibold text-pine underline-offset-4 hover:text-evergreen hover:underline disabled:opacity-50; }
+  .btn-sm { @apply min-h-9 px-3.5 py-1.5 text-xs; }
+
+  /* ---------------- Fields */
+  .field-label { @apply mb-1.5 block text-sm font-semibold text-evergreen; }
+  .field-hint { @apply mt-1 text-xs text-mist; }
+  .field-error { @apply mt-1 text-xs font-medium text-cranberry; }
+  .input {
+    @apply w-full rounded-[var(--radius-control)] border border-evergreen/12 bg-white/75 px-3.5 py-2.5 text-[15px] text-ink
+      placeholder:text-mist/70 shadow-[inset_0_1px_2px_rgba(23,75,58,0.06)] outline-none transition;
+    backdrop-filter: blur(10px);
+  }
+  .input:focus { @apply border-pine/50 bg-white ring-4 ring-pine/15; }
+  .input[aria-invalid="true"] { @apply border-cranberry/50 ring-cranberry/15; }
+  select.input { @apply cursor-pointer appearance-none pr-10; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none'%3E%3Cpath stroke='%23477A65' stroke-width='1.6' d='M1 1.5 6 6.5l5-5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 0.9rem center; }
+
+  /* ---------------- Chips & badges */
+  .chip { @apply inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/90 bg-white/55 px-3.5 py-1.5 text-sm font-medium text-evergreen transition hover:bg-white/90; backdrop-filter: blur(12px); }
+  .chip[aria-pressed="true"] { @apply border-evergreen bg-evergreen text-snow; }
+  .badge { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide; }
+
+  .eyebrow { @apply text-xs font-semibold uppercase tracking-[0.18em] text-pine; }
+  .section-title { @apply font-display text-3xl text-evergreen sm:text-4xl; }
+  .link { @apply font-semibold text-pine underline-offset-4 hover:underline; }
+}
+
+/* ============================================================================
+   Winter atmosphere — CSS only, never blocks pointer events
+   ============================================================================ */
+.snowfall { position: fixed; inset: 0; pointer-events: none; z-index: 1; overflow: hidden; }
+.flake {
+  position: absolute; top: -12px; border-radius: 9999px; background: #fff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.9);
+  will-change: transform; animation: fall linear infinite;
+}
+@keyframes fall {
+  0% { transform: translate3d(0, -10vh, 0); }
+  50% { transform: translate3d(var(--drift, 20px), 50vh, 0); }
+  100% { transform: translate3d(0, 110vh, 0); }
+}
+
+.aurora { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+.aurora span { position: absolute; border-radius: 9999px; filter: blur(70px); opacity: 0.55; animation: drift 24s ease-in-out infinite alternate; }
+@keyframes drift { to { transform: translate3d(40px, -30px, 0) scale(1.08); } }
+
+.bulb { animation: twinkle 3.2s ease-in-out infinite; transform-origin: center; }
+@keyframes twinkle { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+
+.rise { animation: rise var(--duration-slow) var(--ease-soft) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+
+.shimmer { background: linear-gradient(90deg, rgba(255,255,255,0.35), rgba(255,255,255,0.85), rgba(255,255,255,0.35)); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .snowfall, .aurora span { display: none; }
+  .bulb, .rise, .shimmer { animation: none; }
+  *, *::before, *::after { transition-duration: 0.01ms !important; }
+}
+
+/* Firefox without backdrop-filter support: keep glass readable */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass, .glass-strong { background: rgba(255, 255, 255, 0.94); }
+  .glass-dark { background: var(--color-evergreen); }
+}

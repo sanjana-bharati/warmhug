@@ -1,7 +1,9 @@
-
-node_modules/
+node_modules
 .env
 .env.*
 !.env.example
-dist/
-.aws-sam/
+dist
+.aws-sam
+samconfig.toml
+tools/local-e2e/shots
+*.log

@@ -1,211 +1,89 @@
-# ❤️ WarmHug – Share Warmth, Spread Hope
+# WarmHug
 
-> **Every Hug Begins with a Little Kindness.**
+**Share Warmth. Spread Hope.** A community winter-clothing platform connecting donors, verified NGOs, individuals in need, delivery volunteers and admins. Donated clothing is always free for recipients.
 
-An AI-powered winter donation platform connecting donors, NGOs, and volunteers to bring warmth to communities in need.
+React + TypeScript (Vite, Tailwind 4) → API Gateway HTTP API (Cognito JWT) → one Lambda (Node 22) → DynamoDB, with private S3 for photos and documents and Amazon Bedrock for AI-assisted clothing recognition and document checks.
 
----
+```
+frontend/         React app (WarmHug UI)
+backend/          Lambda source, tests, migration script
+infrastructure/   SAM template (same stack as WarmConnect, extended)
+docs/             API.md, DATA_MODEL.md, CHANGES.md
+tools/local-e2e/  Browser test harness: real handler + in-memory DB (no AWS needed)
+```
 
-## 🌍 About WarmHug
+## 1. Prerequisites
 
-Winter can be harsh for people who lack access to adequate clothing and essential winter supplies. At the same time, thousands of usable clothes remain unused in homes.
+Node.js 22+, AWS CLI v2 with credentials, AWS SAM CLI, and Bedrock access in your region to a vision-capable model (Anthropic Claude models on Bedrock support both the image and PDF inputs this app sends).
 
-**WarmHug** aims to bridge this gap by transforming unused winter essentials into meaningful acts of kindness.
+## 2. Deploy the backend (updates your existing stack in place)
 
-Built using AWS cloud services and AI capabilities, WarmHug connects donors, NGOs, volunteers, and sponsors through a transparent and intelligent donation ecosystem.
+```bash
+cd backend
+npm install
+npm test            # 16 end-to-end tests against an in-memory DynamoDB
+npm run check       # TypeScript
+export PATH="$PWD/node_modules/.bin:$PATH"   # SAM's esbuild build uses the local esbuild
 
-Our mission is simple: **Make warmth accessible to everyone, one donation at a time.**
+cd ../infrastructure
+sam build
+sam deploy          # reuses your saved samconfig.toml; use --guided on a fresh account
+```
 
-## ✨ Key Features
+Parameters (all optional except the model on first deploy):
 
-### 👕 1. Smart Clothing Donation
-- Donate unused winter clothing.
-- Upload clothing images and provide details such as category, size, quantity, and condition.
-- Track donation verification and availability.
+| Parameter | Default | Purpose |
+|---|---|---|
+| `BedrockModelId` | — | Vision-capable model or inference profile ID |
+| `WebOrigin` | `http://localhost:5173` | **Set to your real site origin in production** (CORS for API and S3 uploads) |
+| `SameCityOnly` | `true` | Auto-allocate only within the same city |
+| `SpotCheckRate` | `0.1` | Share of trusted-donor donations still reviewed |
 
-### 🤖 2. AI-Powered Clothing Recognition
-- Upload images of clothing items.
-- Use AI to suggest clothing categories, colours, and descriptions.
-- Allow donors to review and confirm AI-generated information.
+This update keeps your user pool, client, table, bucket and the original routes. It **adds** one index (`gsi2`), TTL, point-in-time recovery, bucket encryption, the `INDIVIDUAL` group, the new routes and a narrower IAM policy, and **removes** the old claim route. Existing users keep their logins; on first sign-in they choose a role on the new onboarding screen.
 
-### 🛍️ 3. Donation Marketplace
-- Explore verified and available donations.
-- Filter donations by category, size, and location.
-- Claim suitable donations without any payment.
+### Make yourself admin
 
-### 🏢 4. NGO Request Portal
-- Enable NGOs to register and request winter essentials.
-- Specify clothing categories, sizes, quantities, and urgency.
-- Track request approval and fulfilment.
+```bash
+aws cognito-idp admin-add-user-to-group --user-pool-id <UserPoolId> --username <email> --group-name ADMIN
+```
 
-### 🎯 5. Intelligent Donation Matching
-- Match available donations with NGO requirements.
-- Consider location, category, size, quantity, and urgency.
-- Prioritise suitable donations for communities in need.
+Then sign out and back in. Admin rights only ever come from this group; no request from the browser can grant them.
 
-### 🚚 6. Volunteer & Delivery Tracking
-- Allow volunteers to participate in collection and distribution.
-- Track donations from claiming to delivery.
-- Upload delivery confirmation and proof.
+### Migrate existing donations (once, after deploy)
 
-### 📊 7. Impact Dashboard
-- Track donations collected and distributed.
-- Display fulfilled requests and volunteer contributions.
-- Showcase the collective impact of the community.
+```bash
+cd backend
+TABLE=<TableName output> node scripts/migrate.ts          # dry run, prints planned changes
+TABLE=<TableName output> node scripts/migrate.ts --apply
+```
 
-### 💝 8. Sponsorship Support
-- Allow sponsors to support winter kits and distribution logistics.
-- Help address shortages of essential winter supplies.
+It adds owner index keys and totals to WarmConnect donations and counts old claims as delivered. Nothing is deleted.
 
----
+## 3. Run the frontend
 
-## 🏗️ Technology Stack
+```bash
+cd frontend
+cp .env.example .env.local      # your existing .env.local already has the right values
+npm install
+npm run dev                     # http://localhost:5173
+npm run build                   # type-checks, then builds to dist/
+```
 
-| Layer | Technology |
-|---|---|
-| Frontend | React, TypeScript, Tailwind CSS |
-| Authentication | Amazon Cognito |
-| Backend | AWS Lambda, Node.js |
-| API | Amazon API Gateway |
-| Database | Amazon DynamoDB |
-| Image Storage | Amazon S3 |
-| AI Integration | Amazon Bedrock |
-| Deployment | AWS Amplify |
-| Infrastructure | AWS SAM / CloudFormation |
+Env values come from the stack outputs (`ApiUrl`, `UserPoolId`, `ClientId`). They are public identifiers, not secrets. Host `dist/` on any static host (S3 + CloudFront, Amplify Hosting) with SPA fallback to `index.html`, and set `WebOrigin` to that origin.
 
----
+## 4. Configuration
 
-## ☁️ AWS Architecture
+All thresholds live in `backend/src/config.ts` and can be overridden with Lambda environment variables: `VERIFY_HIGH_CONFIDENCE` (0.85), `VERIFY_MEDIUM_CONFIDENCE` (0.6), `VERIFY_AUTO_APPROVE_ROLES` (NGO,VOLUNTEER; individuals are never auto-approved), `TRUST_*`, `FAIR_*`, `MATCH_SAME_CITY_ONLY`, `REQUEST_MAX_*`, `HANDOVER_MAX_CODE_ATTEMPTS`. See `docs/DATA_MODEL.md` for what each controls.
 
-WarmHug follows a serverless-first architecture designed for scalability, reliability, and cost efficiency.
+## 5. Testing
 
-**Application Flow:**
+- `backend`: `npm test` runs the real Lambda handler against an in-memory DynamoDB that evaluates actual condition/update expressions and transactions (it rejects unused placeholders like real DynamoDB). It covers all seven brief scenarios, concurrent job acceptance, parallel allocation runs, an injected mid-transaction race, duplicate prevention and permission checks.
+- `tools/local-e2e`: drives the built UI in Chrome against the same handler. Build the frontend with `VITE_API_URL=http://localhost:8787/api VITE_USER_POOL_ID=ap-south-1_LOCALTEST VITE_USER_POOL_CLIENT_ID=localclient npx vite build --outDir ../tools/local-e2e/dist`, then `node server.ts dist` and `python3 e2e.py` in that folder (needs `pip install playwright`; set `CHROME` to a Chrome path or run `playwright install chromium`). It uses unsigned local test tokens, so it only works against this local server.
 
-1. Users access the application through the React frontend.
-2. Amazon Cognito handles authentication.
-3. Amazon API Gateway manages API requests.
-4. AWS Lambda executes backend business logic.
-5. Amazon DynamoDB stores application data.
-6. Amazon S3 stores uploaded clothing images.
-7. Amazon Bedrock powers AI-based clothing recognition.
+## 6. What needs your live AWS environment
 
-**Architecture Overview:**
+Verified locally with stubs, so confirm after deploying: Cognito sign-up, email codes and password reset; real S3 presigned uploads and signed image URLs; Bedrock recognition and PDF/image document checks (depends on your model); Cognito group sync on verification; and CORS from your hosted origin. Email/SNS notifications are not implemented; notifications are in-app.
 
-Users → React Frontend → Amazon Cognito → API Gateway → AWS Lambda
+## Privacy and safety
 
-AWS Lambda connects with:
-- Amazon DynamoDB – Database
-- Amazon S3 – Image Storage
-- Amazon Bedrock – AI Recognition
-
----
-
-## 🔄 How WarmHug Works
-
-1. **Donate:** Donors upload details and images of unused winter clothing.
-2. **Recognise:** AI suggests clothing information for donor confirmation.
-3. **Verify:** Administrators review and approve donations.
-4. **Match:** The platform identifies suitable NGO requirements.
-5. **Collect:** Volunteers coordinate collection and distribution.
-6. **Deliver:** Winter essentials reach the intended recipients.
-7. **Measure:** The impact dashboard reflects verified contributions.
-
----
-
-## 👥 User Roles
-
-| Role | Responsibility |
-|---|---|
-| Donor | Contributes unused winter essentials |
-| NGO | Requests and distributes essential clothing |
-| Volunteer | Coordinates collection and delivery |
-| Sponsor | Supports winter kits and logistics |
-| Admin | Verifies users, donations, and requests |
-
----
-
-## 🔐 Security & Transparency
-
-- Secure authentication using Amazon Cognito.
-- Role-based access control.
-- Server-side validation of requests and donations.
-- Protected image storage using Amazon S3.
-- Restricted access to sensitive recipient information.
-- Transparent donation and delivery tracking.
-
----
-
-## 🚀 Getting Started
-
-### Prerequisites
-
-- Node.js 22+
-- npm
-- Git
-- AWS CLI v2
-- AWS SAM CLI
-
-### Installation
-
-Clone the repository:
-
-    git clone https://github.com/sanjana-bharati/warmhug.git
-
-Navigate to the project directory:
-
-    cd warmhug
-
-Install dependencies:
-
-    npm install
-
-Start the development server:
-
-    npm run dev
-
-*Note: These commands will work once the application source files and corresponding package scripts have been added to the repository.*
-
-### AWS Configuration
-
-AWS credentials and services will be configured separately for backend development.
-
-**Never commit AWS access keys, secret credentials, or sensitive environment variables to GitHub.**
-
----
-
-## 🗺️ Project Roadmap
-
-- [ ] Set up project structure and GitHub collaboration.
-- [ ] Build responsive frontend and navigation.
-- [ ] Implement authentication and role management.
-- [ ] Develop clothing donation portal.
-- [ ] Integrate Amazon S3 image uploads.
-- [ ] Integrate Amazon Bedrock clothing recognition.
-- [ ] Develop donation marketplace and NGO portal.
-- [ ] Implement intelligent donation matching.
-- [ ] Build volunteer tracking and delivery workflow.
-- [ ] Develop impact dashboard.
-- [ ] Deploy and test the complete application on AWS.
-
----
-
-## 👩‍💻 Team WarmHug
-
-Built with ❤️ by:
-
-- **Sanjana Bharati** – [GitHub](https://github.com/sanjana-bharati)
-- **Sudeshna Biswas** – [GitHub](https://github.com/Sudeshna-Biswas09)
-
----
-
-## 🌱 Our Vision
-
-We believe technology should do more than solve problems. It should create meaningful connections between people.
-
-With WarmHug, every unused sweater can become someone's winter comfort, every volunteer can become a reason to smile, and every small contribution can create a lasting impact.
-
-**Let's make this winter warmer for everyone. ❤️**
-
----
-
-### WarmHug – Share Warmth, Spread Hope. ❤️
+Addresses and phone numbers are shown only to the people doing an active handover. Verification documents are stored privately and only admins get 5-minute links. Individuals' circumstances are visible to admins only. AI is described as assistance; it never makes the final donation decision and never claims to verify identity.
