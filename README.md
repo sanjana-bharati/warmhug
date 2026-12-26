@@ -3,6 +3,8 @@
 **Share Warmth. Spread Hope.** A community winter-clothing platform connecting donors, verified NGOs, individuals in need, delivery volunteers and admins. Donated clothing is always free for recipients.
 
 React + TypeScript (Vite, Tailwind 4) → API Gateway HTTP API (Cognito JWT) → one Lambda (Node 22) → DynamoDB, with private S3 for photos and documents and Amazon Bedrock for AI-assisted clothing recognition and document checks.
+## Live Demo
+[View Live App](https://warmhug.amplify.app/)
 
 ```
 frontend/         React app (WarmHug UI)
